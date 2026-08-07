@@ -4,13 +4,16 @@ SRC_DIRS := src tests migrations scripts
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install test format lint migrate migration clean
+.PHONY: help install run test format lint check migrate migration openapi clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 install: ## Bootstrap the environment (uv, Python 3.12, .venv, dependencies)
 	bash scripts/install.sh
+
+run: ## Start the API server with auto-reload
+	uv run uvicorn secret_santa.main:app --reload
 
 test: ## Run the test suite (fails under 95% line coverage)
 	uv run pytest --cov=secret_santa --cov-report=term-missing --cov-fail-under=95
@@ -23,6 +26,11 @@ lint: ## Lint: flake8 + black/isort in check-only mode
 	uv run flake8 $(SRC_DIRS)
 	uv run black --check $(SRC_DIRS)
 	uv run isort --check-only $(SRC_DIRS)
+
+check: lint test ## Lint then run tests (what CI would run)
+
+openapi: ## Regenerate openapi.yaml from the app
+	uv run python scripts/export_openapi.py
 
 migrate: ## Apply all pending DB migrations (alembic upgrade head)
 	uv run alembic upgrade head

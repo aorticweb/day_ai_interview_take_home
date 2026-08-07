@@ -1,0 +1,498 @@
+openapi: 3.1.0
+info:
+  title: Secret Santa
+  description: 'Family Secret Santa gift exchange.
+
+
+    Create a group, manage its members over the years, and run a yearly draw where
+
+    every active member is Secret Santa for exactly one other member (never
+
+    themselves). Re-running a year''s draw replaces it atomically.
+
+    '
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      tags:
+      - meta
+      summary: Liveness probe
+      operationId: health
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Health
+  /groups:
+    post:
+      tags:
+      - groups
+      summary: Create a Secret Santa group
+      description: 'Create a group with its initial members. Member names must be
+        unique
+
+        within the group; members can also be added or removed later.'
+      operationId: create_group
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupBody'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupResponse'
+        '422':
+          description: Request can never succeed as stated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /groups/{group_id}:
+    get:
+      tags:
+      - groups
+      summary: Get a group and its draw history
+      description: All members (active and removed) plus the years a draw was performed.
+      operationId: get_group
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/members:
+    post:
+      tags:
+      - groups
+      summary: Add a member
+      description: 'Add a member by name. If a previously removed member had this
+        name,
+
+        that person is reactivated (same id, history intact); if the name is
+
+        already active, 409.'
+      operationId: add_member
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMemberBody'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflicts with current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/members/{person_id}:
+    delete:
+      tags:
+      - groups
+      summary: Remove a member
+      description: 'Soft delete: the member is excluded from future draws but kept
+        on
+
+        record so past assignments remain meaningful.'
+      operationId: remove_member
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: person_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Person Id
+      responses:
+        '204':
+          description: Successful Response
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/assignments:
+    post:
+      tags:
+      - groups
+      summary: Run the draw for a year
+      description: 'Draw a Secret Santa for every active member (each gives once and
+
+        receives once, never to themselves). Re-running replaces the year''s
+
+        previous draw atomically; if the constraints make a draw impossible the
+
+        previous draw is kept and 422 explains what blocked it.'
+      operationId: draw
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/DrawBody'
+              - type: 'null'
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentsResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request can never succeed as stated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /groups/{group_id}/assignments/{year}:
+    get:
+      tags:
+      - groups
+      summary: View a year's draw
+      operationId: get_assignments
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: year
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Year
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentsResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - groups
+      summary: Delete a year's draw
+      operationId: delete_assignments
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: year
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Year
+      responses:
+        '204':
+          description: Successful Response
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AddMemberBody:
+      properties:
+        name:
+          type: string
+          minLength: 1
+          title: Name
+          description: Member name, unique within the group. Re-adding a previously
+            removed name reactivates that person.
+          examples:
+          - Dave
+      type: object
+      required:
+      - name
+      title: AddMemberBody
+    AssignmentPair:
+      properties:
+        giver_id:
+          type: string
+          format: uuid
+          title: Giver Id
+        receiver_id:
+          type: string
+          format: uuid
+          title: Receiver Id
+      type: object
+      required:
+      - giver_id
+      - receiver_id
+      title: AssignmentPair
+    AssignmentsResponse:
+      properties:
+        group_id:
+          type: string
+          format: uuid
+          title: Group Id
+        year:
+          $ref: '#/components/schemas/Year'
+        pairs:
+          items:
+            $ref: '#/components/schemas/AssignmentPair'
+          type: array
+          title: Pairs
+          description: Who gets a gift for whom; every member appears exactly once
+      type: object
+      required:
+      - group_id
+      - year
+      - pairs
+      title: AssignmentsResponse
+    CreateGroupBody:
+      properties:
+        name:
+          type: string
+          minLength: 1
+          title: Name
+          description: Display name of the group
+          examples:
+          - Smith family
+        member_names:
+          items:
+            type: string
+          type: array
+          title: Member Names
+          description: Initial members; names must be unique within the group. More
+            can be added later.
+          examples:
+          - - Alice
+            - Bob
+            - Carol
+      type: object
+      required:
+      - name
+      title: CreateGroupBody
+    DrawBody:
+      properties:
+        year:
+          anyOf:
+          - $ref: '#/components/schemas/Year'
+          - type: 'null'
+          description: Exchange year to draw for; defaults to the current year. An
+            existing draw for the year is replaced.
+          examples:
+          - 2026
+      type: object
+      title: DrawBody
+    ErrorResponse:
+      properties:
+        error:
+          type: string
+          title: Error
+          description: Error class name, e.g. GroupNotFound
+          examples:
+          - GroupNotFound
+        detail:
+          type: string
+          title: Detail
+          description: Human-readable explanation
+          examples:
+          - no group with id 1b9d6bcd-...
+      type: object
+      required:
+      - error
+      - detail
+      title: ErrorResponse
+      description: Shape of every application error (see api.error_handlers).
+    GroupResponse:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        members:
+          items:
+            $ref: '#/components/schemas/PersonResponse'
+          type: array
+          title: Members
+          description: All members, including removed (inactive) ones
+        assignment_years:
+          items:
+            $ref: '#/components/schemas/Year'
+          type: array
+          title: Assignment Years
+          description: Years in which a draw was performed, ascending
+      type: object
+      required:
+      - id
+      - name
+      - members
+      - assignment_years
+      title: GroupResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    PersonResponse:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        active:
+          type: boolean
+          title: Active
+          description: False for removed members (kept for history, excluded from
+            new draws)
+      type: object
+      required:
+      - id
+      - name
+      - active
+      title: PersonResponse
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    Year:
+      type: integer
