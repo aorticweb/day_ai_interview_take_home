@@ -10,6 +10,7 @@ dist/
 # Tooling caches
 .pytest_cache/
 .mypy_cache/
+.coverage
 
 # Local SQLite databases
 *.db

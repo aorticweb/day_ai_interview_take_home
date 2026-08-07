@@ -12,8 +12,8 @@ help: ## Show this help
 install: ## Bootstrap the environment (uv, Python 3.12, .venv, dependencies)
 	bash scripts/install.sh
 
-test: ## Run the test suite
-	uv run pytest
+test: ## Run the test suite (fails under 95% line coverage)
+	uv run pytest --cov=secret_santa --cov-report=term-missing --cov-fail-under=95
 
 format: ## Format code with black + isort
 	uv run black $(SRC_DIRS)
@@ -33,5 +33,6 @@ migration: ## Autogenerate a new migration: make migration m="add foo table"
 
 clean: ## Remove caches, local databases, and the virtualenv
 	rm -rf .pytest_cache .venv
+	rm -f .coverage
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	rm -f secret_santa.db secret_santa.db-journal secret_santa.db-wal secret_santa.db-shm
