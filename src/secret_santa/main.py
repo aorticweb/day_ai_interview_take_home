@@ -10,7 +10,9 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Iterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from secret_santa.api.error_handlers import register_error_handlers
 from secret_santa.api.routes import router
@@ -73,6 +75,20 @@ def create_app(db_url: str | None = None) -> FastAPI:
     )
     app.state.service_provider = service_provider
     register_error_handlers(app)
+
+    # The composition root is the only module that knows the storage backend,
+    # so it also owns the mapping of that backend's outage signal:
+    # OperationalError means the database itself is unreachable or unusable
+    # (not a bug in a request), so answer 503 Service Unavailable rather than
+    # 500. The detail stays generic; the real driver error goes to the log.
+    async def handle_db_unavailable(request: Request, exc: OperationalError) -> JSONResponse:
+        logger.error("database unavailable on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"error": "DatabaseUnavailable", "detail": "the database is temporarily unavailable"},
+        )
+
+    app.add_exception_handler(OperationalError, handle_db_unavailable)
     app.include_router(router)
     return app
 
