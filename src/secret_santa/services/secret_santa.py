@@ -12,6 +12,7 @@ control randomness and the clock.
 
 import logging
 import random
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 
@@ -32,6 +33,11 @@ from secret_santa.domain.assigner.interface import Assigner
 from secret_santa.domain.models import Assignment, GroupId, Person, PersonId, SantaGroup, Year
 
 logger = logging.getLogger(__name__)
+
+# Part 2 — "the same Secret Santa at most once every 3 years": a giver->receiver
+# pairing may recur only after LOOKBACK_YEARS intervening years, so a draw for
+# year N forbids the pairs drawn in years N-1 .. N-LOOKBACK_YEARS.
+LOOKBACK_YEARS = 2
 
 
 def _utc_year() -> Year:
@@ -96,6 +102,10 @@ class SecretSantaService:
         the group's active members, atomically replacing any existing draw for
         that year.
 
+        Constraints (beyond the assigner's own self-ban):
+        - part 2: pairs drawn in the previous LOOKBACK_YEARS years are
+          forbidden from recurring.
+
         The assigner runs BEFORE anything is written, so on infeasibility the
         previous draw for the year survives untouched.
 
@@ -107,12 +117,34 @@ class SecretSantaService:
         members = self._storage.get_active_members(GetActiveMembersRequest(group_id=group_id))
         logger.info("running draw for group %s, year %d, %d active members", group_id, target_year, len(members))
 
-        pairs = self._assigner.assign([member.id for member in members], {}, self._rng)
+        forbidden = self._forbidden_pairs(group_id, target_year)
+
+        pairs = self._assigner.assign([member.id for member in members], forbidden, self._rng)
         assignments = self._storage.upsert_assignments(
             UpsertAssignmentsRequest(group_id=group_id, year=target_year, pairs=pairs)
         )
         logger.info("draw stored for group %s, year %d (%d assignments)", group_id, target_year, len(assignments))
         return assignments
+
+    def _forbidden_pairs(self, group_id: GroupId, target_year: Year) -> dict[PersonId, set[PersonId]]:
+        """The draw constraints from recent history (part 2), as a
+        giver -> {forbidden receivers} map. Entries may reference inactive
+        members; the assigner ignores non-members."""
+        forbidden: dict[PersonId, set[PersonId]] = defaultdict(set)
+
+        history_years = tuple(target_year - offset for offset in range(1, LOOKBACK_YEARS + 1))
+        history = self._storage.get_assignments(GetAssignmentsRequest(group_id=group_id, years=history_years))
+        for assignment in history:
+            forbidden[assignment.giver_id].add(assignment.receiver_id)
+
+        logger.debug(
+            "constraints for group %s year %d: %d recent pairs (years %s)",
+            group_id,
+            target_year,
+            len(history),
+            list(history_years),
+        )
+        return dict(forbidden)
 
     def get_assignments(self, group_id: GroupId, year: Year) -> list[Assignment]:
         """The year's draw. Raises GroupNotFound; AssignmentsNotFound."""

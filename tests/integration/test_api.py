@@ -213,3 +213,18 @@ def test_add_member_to_a_full_group(client: TestClient, monkeypatch) -> None:
     response = client.post(f"/groups/{group['id']}/members", json={"name": "Alice"})
     assert response.status_code == 201
     assert response.json()["id"] == alice["id"]
+
+
+# --- draw constraints (part 2) through the API --------------------------------
+
+
+def test_draws_never_repeat_a_pair_within_three_years(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol", "Dave", "Eve"])
+
+    pairs_by_year = {}
+    for year in (2024, 2025, 2026):
+        drawn = client.post(f"/groups/{group['id']}/assignments", json={"year": year}).json()
+        pairs_by_year[year] = {(pair["giver_id"], pair["receiver_id"]) for pair in drawn["pairs"]}
+
+    assert pairs_by_year[2025].isdisjoint(pairs_by_year[2024])
+    assert pairs_by_year[2026].isdisjoint(pairs_by_year[2024] | pairs_by_year[2025])

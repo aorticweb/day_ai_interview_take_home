@@ -89,3 +89,36 @@ def test_infeasible_draw_leaves_the_previous_draw_untouched(service: SecretSanta
 def test_get_assignments_raises_for_a_year_without_a_draw(service: SecretSantaService, group) -> None:
     with pytest.raises(AssignmentsNotFound):
         service.get_assignments(group.id, 1999)
+
+
+# --- part 2: the 3-year rule ---------------------------------------------------
+
+
+def as_pairs(assignments) -> dict:
+    return {assignment.giver_id: assignment.receiver_id for assignment in assignments}
+
+
+def test_draw_forbids_pairs_from_the_previous_two_years(
+    service: SecretSantaService, assigner: RecordingAssigner, group
+) -> None:
+    year_2024 = as_pairs(service.draw(group.id, year=2024))
+    year_2025 = as_pairs(service.draw(group.id, year=2025))
+
+    service.draw(group.id, year=2026)
+
+    _, forbidden = assigner.calls[-1]
+    for giver, receiver in year_2024.items():
+        assert receiver in forbidden[giver]
+    for giver, receiver in year_2025.items():
+        assert receiver in forbidden[giver]
+
+
+def test_draw_ignores_history_older_than_the_lookback(
+    service: SecretSantaService, assigner: RecordingAssigner, group
+) -> None:
+    service.draw(group.id, year=2023)  # 3 years before 2026 — outside the window
+
+    service.draw(group.id, year=2026)
+
+    _, forbidden = assigner.calls[-1]
+    assert forbidden == {}
