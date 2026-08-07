@@ -12,17 +12,22 @@ driver-level exceptions) and speak exclusively in domain models.
 from typing import Protocol
 
 from secret_santa.db.models import (
+    AddExclusionMemberRequest,
     AddMemberRequest,
     AssignmentYearsRequest,
+    CreateExclusionGroupRequest,
     CreateGroupRequest,
     DeactivateMemberRequest,
     DeleteAssignmentsRequest,
     GetActiveMembersRequest,
     GetAssignmentsRequest,
+    GetExclusionGroupRequest,
+    GetExclusionGroupsRequest,
     GetGroupRequest,
+    RemoveExclusionMemberRequest,
     UpsertAssignmentsRequest,
 )
-from secret_santa.domain.models import Assignment, Person, SantaGroup, Year
+from secret_santa.domain.models import Assignment, ExclusionGroup, Person, SantaGroup, Year
 
 
 class Storage(Protocol):
@@ -99,4 +104,46 @@ class Storage(Protocol):
 
     def assignment_years(self, request: AssignmentYearsRequest) -> list[Year]:
         """Years that have assignments, ascending. Raises GroupNotFound."""
+        ...
+
+    # --- exclusion groups (part 3) ----------------------------------------
+
+    def create_exclusion_group(self, request: CreateExclusionGroupRequest) -> ExclusionGroup:
+        """Create an exclusion group (people who must not draw each other).
+        Implementations must dedupe/validate the ids with
+        ``db.models.validate_exclusion_member_ids``. Members may be inactive
+        (a removed member is still family when they return).
+
+        Raises GroupNotFound; InvalidExclusionGroup; PersonNotFound if any id
+        is not a member of the group.
+        """
+        ...
+
+    def get_exclusion_groups(self, request: GetExclusionGroupsRequest) -> list[ExclusionGroup]:
+        """The group's exclusion groups, ordered by name. Raises GroupNotFound."""
+        ...
+
+    def get_exclusion_group(self, request: GetExclusionGroupRequest) -> ExclusionGroup:
+        """One exclusion group by id. Raises GroupNotFound; ExclusionGroupNotFound."""
+        ...
+
+    def add_exclusion_member(self, request: AddExclusionMemberRequest) -> ExclusionGroup:
+        """Add a person to an existing exclusion group; returns the updated
+        exclusion group.
+
+        Raises GroupNotFound; ExclusionGroupNotFound; PersonNotFound if the
+        person is not a member of the santa group;
+        PersonAlreadyInExclusionGroup.
+        """
+        ...
+
+    def remove_exclusion_member(self, request: RemoveExclusionMemberRequest) -> ExclusionGroup:
+        """Remove a person from an exclusion group; returns the updated
+        exclusion group.
+
+        Raises GroupNotFound; ExclusionGroupNotFound; PersonNotFound if the
+        person is not in the exclusion group; InvalidExclusionGroup if the
+        removal would leave fewer than 2 members (the invariant from
+        creation holds for the group's whole life).
+        """
         ...

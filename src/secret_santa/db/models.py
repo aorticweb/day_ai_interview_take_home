@@ -7,10 +7,11 @@ contract grows.
 """
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from uuid import UUID
 
-from secret_santa.db.errors import GroupSizeLimitExceeded, InvalidAssignments
+from secret_santa.db.errors import GroupSizeLimitExceeded, InvalidAssignments, InvalidExclusionGroup
 from secret_santa.domain.models import GroupId, PersonId, Year
 
 # Hard cap on members per group (active + removed): a safety valve against
@@ -70,6 +71,38 @@ class AssignmentYearsRequest:
     group_id: GroupId
 
 
+@dataclass(frozen=True, slots=True)
+class CreateExclusionGroupRequest:
+    group_id: GroupId
+    name: str
+    person_ids: tuple[PersonId, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class GetExclusionGroupsRequest:
+    group_id: GroupId
+
+
+@dataclass(frozen=True, slots=True)
+class GetExclusionGroupRequest:
+    group_id: GroupId
+    exclusion_group_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AddExclusionMemberRequest:
+    group_id: GroupId
+    exclusion_group_id: UUID
+    person_id: PersonId
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveExclusionMemberRequest:
+    group_id: GroupId
+    exclusion_group_id: UUID
+    person_id: PersonId
+
+
 # --- validation helpers ------------------------------------------------------
 # Standalone functions (not request-model methods) so they are unit-testable
 # in isolation; every Storage implementation calls them at the top of the
@@ -97,3 +130,15 @@ def validate_group_size(member_count: int) -> None:
     members (removed members count too: they remain on the roster)."""
     if member_count > MAX_GROUP_SIZE:
         raise GroupSizeLimitExceeded(f"a group cannot exceed {MAX_GROUP_SIZE} members (would have {member_count})")
+
+
+def validate_exclusion_member_ids(person_ids: Sequence[PersonId]) -> frozenset[PersonId]:
+    """Dedupe an exclusion group's member list and require at least 2 distinct
+    people (fewer cannot exclude anyone from anything).
+
+    Returns the distinct ids; raises InvalidExclusionGroup.
+    """
+    distinct = frozenset(person_ids)
+    if len(distinct) < 2:
+        raise InvalidExclusionGroup("an exclusion group needs at least 2 distinct members")
+    return distinct

@@ -19,20 +19,32 @@ from sqlalchemy.orm import Session, selectinload
 
 from secret_santa.db import errors
 from secret_santa.db.models import (
+    AddExclusionMemberRequest,
     AddMemberRequest,
     AssignmentYearsRequest,
+    CreateExclusionGroupRequest,
     CreateGroupRequest,
     DeactivateMemberRequest,
     DeleteAssignmentsRequest,
     GetActiveMembersRequest,
     GetAssignmentsRequest,
+    GetExclusionGroupRequest,
+    GetExclusionGroupsRequest,
     GetGroupRequest,
+    RemoveExclusionMemberRequest,
     UpsertAssignmentsRequest,
     validate_assignment_pairs,
+    validate_exclusion_member_ids,
     validate_group_size,
 )
-from secret_santa.db.sqlalchemy.tables import AssignmentRow, PersonRow, SantaGroupRow
-from secret_santa.domain.models import Assignment, GroupId, Person, SantaGroup, Year
+from secret_santa.db.sqlalchemy.tables import (
+    AssignmentRow,
+    ExclusionGroupRow,
+    ExclusionMemberRow,
+    PersonRow,
+    SantaGroupRow,
+)
+from secret_santa.domain.models import Assignment, ExclusionGroup, GroupId, Person, SantaGroup, Year
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +174,81 @@ class SqlAlchemyStorage:
         )
         return list(years)
 
+    # --- exclusion groups -------------------------------------------------
+
+    def create_exclusion_group(self, request: CreateExclusionGroupRequest) -> ExclusionGroup:
+        self._group_row(request.group_id, load_members=False)
+        member_ids = validate_exclusion_member_ids(request.person_ids)
+        known = set(
+            self._session.scalars(
+                select(PersonRow.id).where(PersonRow.group_id == request.group_id, PersonRow.id.in_(member_ids))
+            )
+        )
+        missing = member_ids - known
+        if missing:
+            listed = ", ".join(sorted(str(person_id) for person_id in missing))
+            raise errors.PersonNotFound(f"not members of group {request.group_id}: {listed}")
+
+        row = ExclusionGroupRow(group_id=request.group_id, name=request.name)
+        row.members = [ExclusionMemberRow(person_id=person_id) for person_id in sorted(member_ids, key=str)]
+        self._session.add(row)
+        self._commit()
+        logger.debug("inserted exclusion group %s ('%s') with %d members", row.id, row.name, len(row.members))
+        return _exclusion_to_domain(row)
+
+    def get_exclusion_groups(self, request: GetExclusionGroupsRequest) -> list[ExclusionGroup]:
+        self._group_row(request.group_id, load_members=False)
+        rows = self._session.scalars(
+            select(ExclusionGroupRow)
+            .where(ExclusionGroupRow.group_id == request.group_id)
+            .options(selectinload(ExclusionGroupRow.members))
+            .order_by(ExclusionGroupRow.name)
+        )
+        return [_exclusion_to_domain(row) for row in rows]
+
+    def get_exclusion_group(self, request: GetExclusionGroupRequest) -> ExclusionGroup:
+        return _exclusion_to_domain(self._exclusion_row(request.group_id, request.exclusion_group_id))
+
+    def add_exclusion_member(self, request: AddExclusionMemberRequest) -> ExclusionGroup:
+        row = self._exclusion_row(request.group_id, request.exclusion_group_id)
+        person = self._session.scalar(
+            select(PersonRow).where(PersonRow.group_id == request.group_id, PersonRow.id == request.person_id)
+        )
+        if person is None:
+            raise errors.PersonNotFound(f"no person {request.person_id} in group {request.group_id}")
+        if any(member.person_id == request.person_id for member in row.members):
+            raise errors.PersonAlreadyInExclusionGroup(
+                f"person {request.person_id} is already in exclusion group '{row.name}'"
+            )
+        self._session.add(ExclusionMemberRow(exclusion_group_id=row.id, person_id=request.person_id))
+        try:
+            self._commit()
+        except IntegrityError as exc:
+            # Concurrent add of the same person: the unique constraint is the
+            # race backstop.
+            logger.warning("lost add-exclusion-member race for %s in %s", request.person_id, row.id)
+            raise errors.PersonAlreadyInExclusionGroup(
+                f"person {request.person_id} is already in exclusion group '{row.name}'"
+            ) from exc
+        self._session.refresh(row)
+        return _exclusion_to_domain(row)
+
+    def remove_exclusion_member(self, request: RemoveExclusionMemberRequest) -> ExclusionGroup:
+        row = self._exclusion_row(request.group_id, request.exclusion_group_id)
+        membership = next((member for member in row.members if member.person_id == request.person_id), None)
+        if membership is None:
+            raise errors.PersonNotFound(f"person {request.person_id} is not in exclusion group '{row.name}'")
+        if len(row.members) <= 2:
+            # The >=2 invariant from creation holds for the group's whole life.
+            raise errors.InvalidExclusionGroup(
+                f"removing person {request.person_id} would leave exclusion group '{row.name}' "
+                "with fewer than 2 members"
+            )
+        self._session.delete(membership)
+        self._commit()
+        self._session.refresh(row)
+        return _exclusion_to_domain(row)
+
     # --- internals --------------------------------------------------------
 
     def _group_row(self, group_id: GroupId, load_members: bool = True) -> SantaGroupRow:
@@ -171,6 +258,17 @@ class SqlAlchemyStorage:
         row = self._session.scalar(query)
         if row is None:
             raise errors.GroupNotFound(f"no group with id {group_id}")
+        return row
+
+    def _exclusion_row(self, group_id: GroupId, exclusion_group_id) -> ExclusionGroupRow:
+        self._group_row(group_id, load_members=False)
+        row = self._session.scalar(
+            select(ExclusionGroupRow)
+            .where(ExclusionGroupRow.group_id == group_id, ExclusionGroupRow.id == exclusion_group_id)
+            .options(selectinload(ExclusionGroupRow.members))
+        )
+        if row is None:
+            raise errors.ExclusionGroupNotFound(f"no exclusion group {exclusion_group_id} in group {group_id}")
         return row
 
     def _commit(self) -> None:
@@ -197,6 +295,10 @@ def _person_to_domain(row: PersonRow) -> Person:
 def _group_to_domain(row: SantaGroupRow) -> SantaGroup:
     members = tuple(_person_to_domain(person) for person in sorted(row.members, key=lambda p: p.name))
     return SantaGroup(id=row.id, name=row.name, members=members)
+
+
+def _exclusion_to_domain(row: ExclusionGroupRow) -> ExclusionGroup:
+    return ExclusionGroup(id=row.id, name=row.name, member_ids=frozenset(member.person_id for member in row.members))
 
 
 def _assignment_to_domain(row: AssignmentRow) -> Assignment:

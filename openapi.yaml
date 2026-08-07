@@ -183,6 +183,231 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/exclusions:
+    post:
+      tags:
+      - groups
+      summary: Declare an immediate family (exclusion group)
+      description: 'Members of an exclusion group never draw each other, in either
+
+        direction — they exchange gifts within their household already. A person
+
+        may belong to several exclusion groups; constraints combine.'
+      operationId: create_exclusion_group
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateExclusionGroupBody'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusionGroupResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request can never succeed as stated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      tags:
+      - groups
+      summary: List a group's exclusion groups
+      operationId: list_exclusion_groups
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExclusionGroupResponse'
+                title: Response List Exclusion Groups
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/exclusions/{exclusion_group_id}:
+    get:
+      tags:
+      - groups
+      summary: Get one exclusion group
+      operationId: get_exclusion_group
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: exclusion_group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Exclusion Group Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusionGroupResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/exclusions/{exclusion_group_id}/members:
+    post:
+      tags:
+      - groups
+      summary: Add a person to an exclusion group
+      description: 'E.g. a new spouse joins a household. The person must already be
+        a
+
+        member of the Secret Santa group.'
+      operationId: add_exclusion_member
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: exclusion_group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Exclusion Group Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddExclusionMemberBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusionGroupResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflicts with current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /groups/{group_id}/exclusions/{exclusion_group_id}/members/{person_id}:
+    delete:
+      tags:
+      - groups
+      summary: Remove a person from an exclusion group
+      description: 'At least 2 members must remain (an exclusion group of one is
+
+        meaningless). Returns the updated exclusion group.'
+      operationId: remove_exclusion_member
+      parameters:
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Group Id
+      - name: exclusion_group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Exclusion Group Id
+      - name: person_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Person Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusionGroupResponse'
+        '404':
+          description: Unknown resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request can never succeed as stated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /groups/{group_id}/assignments:
     post:
       tags:
@@ -190,11 +415,15 @@ paths:
       summary: Run the draw for a year
       description: 'Draw a Secret Santa for every active member (each gives once and
 
-        receives once, never to themselves). Re-running replaces the year''s
+        receives once, never to themselves). Nobody draws someone they were Santa
 
-        previous draw atomically; if the constraints make a draw impossible the
+        for in the previous 2 years, nor anyone from their own exclusion group.
 
-        previous draw is kept and 422 explains what blocked it.'
+        Re-running replaces the year''s previous draw atomically; if the
+
+        constraints make a draw impossible the previous draw is kept and 422
+
+        explains what blocked it.'
       operationId: draw
       parameters:
       - name: group_id
@@ -306,6 +535,17 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AddExclusionMemberBody:
+      properties:
+        person_id:
+          type: string
+          format: uuid
+          title: Person Id
+          description: Id of a group member to add to the exclusion group
+      type: object
+      required:
+      - person_id
+      title: AddExclusionMemberBody
     AddMemberBody:
       properties:
         name:
@@ -355,6 +595,28 @@ components:
       - year
       - pairs
       title: AssignmentsResponse
+    CreateExclusionGroupBody:
+      properties:
+        name:
+          type: string
+          minLength: 1
+          title: Name
+          description: Family name, for display
+          examples:
+          - The Smiths
+        person_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Person Ids
+          description: Group members who must never draw each other (both directions);
+            at least 2 distinct ids.
+      type: object
+      required:
+      - name
+      - person_ids
+      title: CreateExclusionGroupBody
     CreateGroupBody:
       properties:
         name:
@@ -411,6 +673,27 @@ components:
       - detail
       title: ErrorResponse
       description: Shape of every application error (see api.error_handlers).
+    ExclusionGroupResponse:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        person_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Person Ids
+      type: object
+      required:
+      - id
+      - name
+      - person_ids
+      title: ExclusionGroupResponse
     GroupResponse:
       properties:
         id:
@@ -432,12 +715,17 @@ components:
           type: array
           title: Assignment Years
           description: Years in which a draw was performed, ascending
+        exclusion_group_count:
+          type: integer
+          title: Exclusion Group Count
+          description: Number of exclusion groups; list them via /exclusions
       type: object
       required:
       - id
       - name
       - members
       - assignment_years
+      - exclusion_group_count
       title: GroupResponse
     HTTPValidationError:
       properties:

@@ -12,20 +12,26 @@ from uuid import uuid4
 
 from secret_santa.db import errors
 from secret_santa.db.models import (
+    AddExclusionMemberRequest,
     AddMemberRequest,
     AssignmentYearsRequest,
+    CreateExclusionGroupRequest,
     CreateGroupRequest,
     DeactivateMemberRequest,
     DeleteAssignmentsRequest,
     GetActiveMembersRequest,
     GetAssignmentsRequest,
+    GetExclusionGroupRequest,
+    GetExclusionGroupsRequest,
     GetGroupRequest,
+    RemoveExclusionMemberRequest,
     UpsertAssignmentsRequest,
     validate_assignment_pairs,
+    validate_exclusion_member_ids,
     validate_group_size,
 )
 from secret_santa.domain.assigner.errors import InfeasibleAssignment
-from secret_santa.domain.models import Assignment, GroupId, Person, PersonId, SantaGroup, Year
+from secret_santa.domain.models import Assignment, ExclusionGroup, GroupId, Person, PersonId, SantaGroup, Year
 
 
 class InMemoryStorage:
@@ -35,6 +41,7 @@ class InMemoryStorage:
         self._group_names: dict[GroupId, str] = {}
         self._members: dict[GroupId, dict[PersonId, Person]] = {}
         self._assignments: dict[tuple[GroupId, Year], dict[PersonId, PersonId]] = {}
+        self._exclusions: dict[GroupId, dict] = {}  # group -> {exclusion id -> ExclusionGroup}
 
     # --- groups & members -------------------------------------------------
 
@@ -109,11 +116,61 @@ class InMemoryStorage:
         self._require_group(request.group_id)
         return sorted(year for group_id, year in self._assignments if group_id == request.group_id)
 
+    # --- exclusion groups -------------------------------------------------
+
+    def create_exclusion_group(self, request: CreateExclusionGroupRequest) -> ExclusionGroup:
+        self._require_group(request.group_id)
+        member_ids = validate_exclusion_member_ids(request.person_ids)
+        missing = member_ids - set(self._members[request.group_id])
+        if missing:
+            raise errors.PersonNotFound(f"not members of group {request.group_id}: {sorted(map(str, missing))}")
+        exclusion = ExclusionGroup(id=uuid4(), name=request.name, member_ids=member_ids)
+        self._exclusions.setdefault(request.group_id, {})[exclusion.id] = exclusion
+        return exclusion
+
+    def get_exclusion_groups(self, request: GetExclusionGroupsRequest) -> list[ExclusionGroup]:
+        self._require_group(request.group_id)
+        return sorted(self._exclusions.get(request.group_id, {}).values(), key=lambda exclusion: exclusion.name)
+
+    def get_exclusion_group(self, request: GetExclusionGroupRequest) -> ExclusionGroup:
+        return self._require_exclusion(request.group_id, request.exclusion_group_id)
+
+    def add_exclusion_member(self, request: AddExclusionMemberRequest) -> ExclusionGroup:
+        exclusion = self._require_exclusion(request.group_id, request.exclusion_group_id)
+        if request.person_id not in self._members[request.group_id]:
+            raise errors.PersonNotFound(f"no person {request.person_id} in group {request.group_id}")
+        if request.person_id in exclusion.member_ids:
+            raise errors.PersonAlreadyInExclusionGroup(f"person {request.person_id} is already in '{exclusion.name}'")
+        updated = ExclusionGroup(
+            id=exclusion.id, name=exclusion.name, member_ids=exclusion.member_ids | {request.person_id}
+        )
+        self._exclusions[request.group_id][exclusion.id] = updated
+        return updated
+
+    def remove_exclusion_member(self, request: RemoveExclusionMemberRequest) -> ExclusionGroup:
+        exclusion = self._require_exclusion(request.group_id, request.exclusion_group_id)
+        if request.person_id not in exclusion.member_ids:
+            raise errors.PersonNotFound(f"person {request.person_id} is not in '{exclusion.name}'")
+        if len(exclusion.member_ids) <= 2:
+            raise errors.InvalidExclusionGroup("removal would leave fewer than 2 members")
+        updated = ExclusionGroup(
+            id=exclusion.id, name=exclusion.name, member_ids=exclusion.member_ids - {request.person_id}
+        )
+        self._exclusions[request.group_id][exclusion.id] = updated
+        return updated
+
     # --- internals --------------------------------------------------------
 
     def _require_group(self, group_id: GroupId) -> None:
         if group_id not in self._group_names:
             raise errors.GroupNotFound(f"no group with id {group_id}")
+
+    def _require_exclusion(self, group_id: GroupId, exclusion_group_id) -> ExclusionGroup:
+        self._require_group(group_id)
+        exclusion = self._exclusions.get(group_id, {}).get(exclusion_group_id)
+        if exclusion is None:
+            raise errors.ExclusionGroupNotFound(f"no exclusion group {exclusion_group_id} in group {group_id}")
+        return exclusion
 
 
 class RecordingAssigner:

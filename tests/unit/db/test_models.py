@@ -4,8 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from secret_santa.db.errors import GroupSizeLimitExceeded, InvalidAssignments
-from secret_santa.db.models import MAX_GROUP_SIZE, validate_assignment_pairs, validate_group_size
+from secret_santa.db.errors import GroupSizeLimitExceeded, InvalidAssignments, InvalidExclusionGroup
+from secret_santa.db.models import (
+    MAX_GROUP_SIZE,
+    validate_assignment_pairs,
+    validate_exclusion_member_ids,
+    validate_group_size,
+)
 
 
 def test_accepts_a_valid_rotation() -> None:
@@ -39,6 +44,21 @@ def test_error_message_names_every_offender() -> None:
     a, b = sorted((uuid4(), uuid4()), key=str)
     with pytest.raises(InvalidAssignments, match=f"{a}, {b}"):
         validate_assignment_pairs({a: a, b: b})
+
+
+# --- validate_exclusion_member_ids --------------------------------------------
+
+
+def test_exclusion_members_are_deduped() -> None:
+    alice, bob = uuid4(), uuid4()
+    assert validate_exclusion_member_ids([alice, bob, alice]) == {alice, bob}
+
+
+def test_exclusion_group_needs_two_distinct_members() -> None:
+    alice = uuid4()
+    for too_few in ([], [alice], [alice, alice]):
+        with pytest.raises(InvalidExclusionGroup, match="at least 2 distinct"):
+            validate_exclusion_member_ids(too_few)
 
 
 # --- validate_group_size ------------------------------------------------------

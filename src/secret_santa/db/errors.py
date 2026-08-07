@@ -29,8 +29,21 @@ class AssignmentsNotFound(SecretSantaError):
     """No assignments exist for the given group and year."""
 
 
+class ExclusionGroupNotFound(SecretSantaError):
+    """No exclusion group exists with the given id in the given group."""
+
+
+class PersonAlreadyInExclusionGroup(SecretSantaError):
+    """Attempted to add a person to an exclusion group they already belong to."""
+
+
 class GroupSizeLimitExceeded(SecretSantaError):
     """The operation would push the group past the maximum member count."""
+
+
+class InvalidExclusionGroup(SecretSantaError):
+    """An exclusion group as requested cannot mean anything: fewer than two
+    distinct members."""
 
 
 class InvalidAssignments(SecretSantaError):

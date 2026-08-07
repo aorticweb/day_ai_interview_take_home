@@ -15,22 +15,28 @@ import random
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
+from uuid import UUID
 
 from secret_santa.db.errors import AssignmentsNotFound
 from secret_santa.db.interfaces import Storage
 from secret_santa.db.models import (
+    AddExclusionMemberRequest,
     AddMemberRequest,
     AssignmentYearsRequest,
+    CreateExclusionGroupRequest,
     CreateGroupRequest,
     DeactivateMemberRequest,
     DeleteAssignmentsRequest,
     GetActiveMembersRequest,
     GetAssignmentsRequest,
+    GetExclusionGroupRequest,
+    GetExclusionGroupsRequest,
     GetGroupRequest,
+    RemoveExclusionMemberRequest,
     UpsertAssignmentsRequest,
 )
 from secret_santa.domain.assigner.interface import Assigner
-from secret_santa.domain.models import Assignment, GroupId, Person, PersonId, SantaGroup, Year
+from secret_santa.domain.models import Assignment, ExclusionGroup, GroupId, Person, PersonId, SantaGroup, Year
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +110,9 @@ class SecretSantaService:
 
         Constraints (beyond the assigner's own self-ban):
         - part 2: pairs drawn in the previous LOOKBACK_YEARS years are
-          forbidden from recurring.
+          forbidden from recurring;
+        - part 3: members of the same exclusion group (immediate family)
+          never draw each other.
 
         The assigner runs BEFORE anything is written, so on infeasibility the
         previous draw for the year survives untouched.
@@ -126,10 +134,67 @@ class SecretSantaService:
         logger.info("draw stored for group %s, year %d (%d assignments)", group_id, target_year, len(assignments))
         return assignments
 
+    # --- exclusion groups -------------------------------------------------
+
+    def create_exclusion_group(self, group_id: GroupId, name: str, person_ids: Sequence[PersonId]) -> ExclusionGroup:
+        """Declare an immediate family: none of these people will ever draw
+        one another (in either direction).
+
+        Raises GroupNotFound; InvalidExclusionGroup; PersonNotFound.
+        """
+        exclusion = self._storage.create_exclusion_group(
+            CreateExclusionGroupRequest(group_id=group_id, name=name, person_ids=tuple(person_ids))
+        )
+        logger.info(
+            "created exclusion group '%s' (%s) with %d members in group %s",
+            exclusion.name,
+            exclusion.id,
+            len(exclusion.member_ids),
+            group_id,
+        )
+        return exclusion
+
+    def get_exclusion_groups(self, group_id: GroupId) -> list[ExclusionGroup]:
+        """The group's exclusion groups, by name. Raises GroupNotFound."""
+        return self._storage.get_exclusion_groups(GetExclusionGroupsRequest(group_id=group_id))
+
+    def get_exclusion_group(self, group_id: GroupId, exclusion_group_id: UUID) -> ExclusionGroup:
+        """One exclusion group. Raises GroupNotFound; ExclusionGroupNotFound."""
+        return self._storage.get_exclusion_group(
+            GetExclusionGroupRequest(group_id=group_id, exclusion_group_id=exclusion_group_id)
+        )
+
+    def add_exclusion_member(self, group_id: GroupId, exclusion_group_id: UUID, person_id: PersonId) -> ExclusionGroup:
+        """Add a person to an exclusion group (e.g. a new spouse).
+
+        Raises GroupNotFound; ExclusionGroupNotFound; PersonNotFound;
+        PersonAlreadyInExclusionGroup.
+        """
+        exclusion = self._storage.add_exclusion_member(
+            AddExclusionMemberRequest(group_id=group_id, exclusion_group_id=exclusion_group_id, person_id=person_id)
+        )
+        logger.info("added person %s to exclusion group '%s' (%s)", person_id, exclusion.name, exclusion.id)
+        return exclusion
+
+    def remove_exclusion_member(
+        self, group_id: GroupId, exclusion_group_id: UUID, person_id: PersonId
+    ) -> ExclusionGroup:
+        """Remove a person from an exclusion group; at least 2 members must
+        remain.
+
+        Raises GroupNotFound; ExclusionGroupNotFound; PersonNotFound;
+        InvalidExclusionGroup.
+        """
+        exclusion = self._storage.remove_exclusion_member(
+            RemoveExclusionMemberRequest(group_id=group_id, exclusion_group_id=exclusion_group_id, person_id=person_id)
+        )
+        logger.info("removed person %s from exclusion group '%s' (%s)", person_id, exclusion.name, exclusion.id)
+        return exclusion
+
     def _forbidden_pairs(self, group_id: GroupId, target_year: Year) -> dict[PersonId, set[PersonId]]:
-        """The draw constraints from recent history (part 2), as a
-        giver -> {forbidden receivers} map. Entries may reference inactive
-        members; the assigner ignores non-members."""
+        """Union of the draw constraints: recent history (part 2) and family
+        exclusions (part 3), as a giver -> {forbidden receivers} map. Entries
+        may reference inactive members; the assigner ignores non-members."""
         forbidden: dict[PersonId, set[PersonId]] = defaultdict(set)
 
         history_years = tuple(target_year - offset for offset in range(1, LOOKBACK_YEARS + 1))
@@ -137,12 +202,18 @@ class SecretSantaService:
         for assignment in history:
             forbidden[assignment.giver_id].add(assignment.receiver_id)
 
+        exclusions = self._storage.get_exclusion_groups(GetExclusionGroupsRequest(group_id=group_id))
+        for exclusion in exclusions:
+            for member_id in exclusion.member_ids:  # symmetric: both directions forbidden
+                forbidden[member_id] |= exclusion.member_ids - {member_id}
+
         logger.debug(
-            "constraints for group %s year %d: %d recent pairs (years %s)",
+            "constraints for group %s year %d: %d recent pairs (years %s), %d exclusion groups",
             group_id,
             target_year,
             len(history),
             list(history_years),
+            len(exclusions),
         )
         return dict(forbidden)
 

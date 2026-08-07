@@ -184,6 +184,125 @@ def test_delete_assignments_year_without_draw(client: TestClient) -> None:
     assert response.json()["error"] == "AssignmentsNotFound"
 
 
+# --- POST /groups/{id}/exclusions ---------------------------------------------
+
+
+def test_create_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol"])
+    alice, bob = group["members"][0], group["members"][1]
+
+    response = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    )
+    assert response.status_code == 201
+    assert response.json()["name"] == "smiths"
+    assert sorted(response.json()["person_ids"]) == sorted([alice["id"], bob["id"]])
+
+    # The group page shows only a count; the list endpoint has the details.
+    assert client.get(f"/groups/{group['id']}").json()["exclusion_group_count"] == 1
+    listed = client.get(f"/groups/{group['id']}/exclusions").json()
+    assert [exclusion["name"] for exclusion in listed] == ["smiths"]
+
+
+# --- GET /groups/{id}/exclusions/{exclusion_id} -------------------------------
+
+
+def test_get_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    ids = [member["id"] for member in group["members"]]
+    created = client.post(f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": ids}).json()
+
+    response = client.get(f"/groups/{group['id']}/exclusions/{created['id']}")
+    assert response.status_code == 200
+    assert response.json() == created
+
+
+def test_get_exclusion_group_unknown(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    response = client.get(f"/groups/{group['id']}/exclusions/{UNKNOWN_ID}")
+    assert response.status_code == 404
+    assert response.json()["error"] == "ExclusionGroupNotFound"
+
+
+# --- POST /groups/{id}/exclusions/{eid}/members -------------------------------
+
+
+def test_add_person_to_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol"])
+    alice, bob, carol = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    ).json()
+
+    response = client.post(f"/groups/{group['id']}/exclusions/{created['id']}/members", json={"person_id": carol["id"]})
+    assert response.status_code == 200
+    assert sorted(response.json()["person_ids"]) == sorted([alice["id"], bob["id"], carol["id"]])
+
+
+def test_add_person_already_in_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    alice, bob = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    ).json()
+
+    response = client.post(f"/groups/{group['id']}/exclusions/{created['id']}/members", json={"person_id": alice["id"]})
+    assert response.status_code == 409
+    assert response.json()["error"] == "PersonAlreadyInExclusionGroup"
+
+
+def test_add_stranger_to_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    alice, bob = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    ).json()
+
+    response = client.post(f"/groups/{group['id']}/exclusions/{created['id']}/members", json={"person_id": UNKNOWN_ID})
+    assert response.status_code == 404
+    assert response.json()["error"] == "PersonNotFound"
+
+
+# --- DELETE /groups/{id}/exclusions/{eid}/members/{person_id} -----------------
+
+
+def test_remove_person_from_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol"])
+    alice, bob, carol = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions",
+        json={"name": "smiths", "person_ids": [alice["id"], bob["id"], carol["id"]]},
+    ).json()
+
+    response = client.delete(f"/groups/{group['id']}/exclusions/{created['id']}/members/{carol['id']}")
+    assert response.status_code == 200
+    assert sorted(response.json()["person_ids"]) == sorted([alice["id"], bob["id"]])
+
+
+def test_remove_person_would_leave_too_few(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    alice, bob = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    ).json()
+
+    response = client.delete(f"/groups/{group['id']}/exclusions/{created['id']}/members/{alice['id']}")
+    assert response.status_code == 422
+    assert response.json()["error"] == "InvalidExclusionGroup"
+
+
+def test_remove_person_not_in_exclusion_group(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol"])
+    alice, bob, carol = group["members"]
+    created = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]}
+    ).json()
+
+    response = client.delete(f"/groups/{group['id']}/exclusions/{created['id']}/members/{carol['id']}")
+    assert response.status_code == 404
+    assert response.json()["error"] == "PersonNotFound"
+
+
 # --- group size limit ---------------------------------------------------------
 
 
@@ -215,7 +334,33 @@ def test_add_member_to_a_full_group(client: TestClient, monkeypatch) -> None:
     assert response.json()["id"] == alice["id"]
 
 
-# --- draw constraints (part 2) through the API --------------------------------
+def test_create_exclusion_group_with_too_few_members(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    alice = group["members"][0]
+    response = client.post(f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"]]})
+    assert response.status_code == 422
+    assert response.json()["error"] == "InvalidExclusionGroup"
+
+
+def test_create_exclusion_group_with_unknown_person(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob"])
+    alice = group["members"][0]
+    response = client.post(
+        f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], UNKNOWN_ID]}
+    )
+    assert response.status_code == 404
+    assert response.json()["error"] == "PersonNotFound"
+
+
+def test_create_exclusion_group_unknown_group(client: TestClient) -> None:
+    response = client.post(
+        f"/groups/{UNKNOWN_ID}/exclusions", json={"name": "smiths", "person_ids": [str(uuid4()), str(uuid4())]}
+    )
+    assert response.status_code == 404
+    assert response.json()["error"] == "GroupNotFound"
+
+
+# --- draw constraints (parts 2 and 3) through the API -------------------------
 
 
 def test_draws_never_repeat_a_pair_within_three_years(client: TestClient) -> None:
@@ -228,3 +373,16 @@ def test_draws_never_repeat_a_pair_within_three_years(client: TestClient) -> Non
 
     assert pairs_by_year[2025].isdisjoint(pairs_by_year[2024])
     assert pairs_by_year[2026].isdisjoint(pairs_by_year[2024] | pairs_by_year[2025])
+
+
+def test_draw_never_pairs_excluded_members(client: TestClient) -> None:
+    group = create_group(client, ["Alice", "Bob", "Carol", "Dave"])
+    alice, bob = group["members"][0], group["members"][1]
+    client.post(f"/groups/{group['id']}/exclusions", json={"name": "smiths", "person_ids": [alice["id"], bob["id"]]})
+
+    # Redraw the same year repeatedly: the excluded pair must never appear.
+    for _ in range(10):
+        drawn = client.post(f"/groups/{group['id']}/assignments", json={"year": 2026}).json()
+        pairs = {(pair["giver_id"], pair["receiver_id"]) for pair in drawn["pairs"]}
+        assert (alice["id"], bob["id"]) not in pairs
+        assert (bob["id"], alice["id"]) not in pairs

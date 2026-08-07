@@ -12,11 +12,14 @@ from fastapi import APIRouter, Depends, status
 
 from secret_santa.api.dependencies import get_service
 from secret_santa.api.schemas import (
+    AddExclusionMemberBody,
     AddMemberBody,
     AssignmentsResponse,
+    CreateExclusionGroupBody,
     CreateGroupBody,
     DrawBody,
     ErrorResponse,
+    ExclusionGroupResponse,
     GroupResponse,
     PersonResponse,
 )
@@ -53,7 +56,7 @@ def create_group(body: CreateGroupBody, service: Service) -> GroupResponse:
     """Create a group with its initial members. Member names must be unique
     within the group; members can also be added or removed later."""
     group = service.create_group(name=body.name, member_names=body.member_names)
-    return GroupResponse.build(group, assignment_years=[])
+    return GroupResponse.build(group, assignment_years=[], exclusion_group_count=0)
 
 
 @groups.get(
@@ -65,7 +68,11 @@ def create_group(body: CreateGroupBody, service: Service) -> GroupResponse:
 def get_group(group_id: UUID, service: Service) -> GroupResponse:
     """All members (active and removed) plus the years a draw was performed."""
     group = service.get_group(group_id)
-    return GroupResponse.build(group, assignment_years=service.get_assignment_years(group_id))
+    return GroupResponse.build(
+        group,
+        assignment_years=service.get_assignment_years(group_id),
+        exclusion_group_count=len(service.get_exclusion_groups(group_id)),
+    )
 
 
 @groups.post(
@@ -95,6 +102,68 @@ def remove_member(group_id: UUID, person_id: UUID, service: Service) -> None:
 
 
 @groups.post(
+    "/{group_id}/exclusions",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ExclusionGroupResponse,
+    summary="Declare an immediate family (exclusion group)",
+    responses=NOT_FOUND | UNPROCESSABLE,
+)
+def create_exclusion_group(group_id: UUID, body: CreateExclusionGroupBody, service: Service) -> ExclusionGroupResponse:
+    """Members of an exclusion group never draw each other, in either
+    direction — they exchange gifts within their household already. A person
+    may belong to several exclusion groups; constraints combine."""
+    return ExclusionGroupResponse.build(service.create_exclusion_group(group_id, body.name, body.person_ids))
+
+
+@groups.get(
+    "/{group_id}/exclusions",
+    response_model=list[ExclusionGroupResponse],
+    summary="List a group's exclusion groups",
+    responses=NOT_FOUND,
+)
+def list_exclusion_groups(group_id: UUID, service: Service) -> list[ExclusionGroupResponse]:
+    return [ExclusionGroupResponse.build(exclusion) for exclusion in service.get_exclusion_groups(group_id)]
+
+
+@groups.get(
+    "/{group_id}/exclusions/{exclusion_group_id}",
+    response_model=ExclusionGroupResponse,
+    summary="Get one exclusion group",
+    responses=NOT_FOUND,
+)
+def get_exclusion_group(group_id: UUID, exclusion_group_id: UUID, service: Service) -> ExclusionGroupResponse:
+    return ExclusionGroupResponse.build(service.get_exclusion_group(group_id, exclusion_group_id))
+
+
+@groups.post(
+    "/{group_id}/exclusions/{exclusion_group_id}/members",
+    response_model=ExclusionGroupResponse,
+    summary="Add a person to an exclusion group",
+    responses=NOT_FOUND | CONFLICT,
+)
+def add_exclusion_member(
+    group_id: UUID, exclusion_group_id: UUID, body: AddExclusionMemberBody, service: Service
+) -> ExclusionGroupResponse:
+    """E.g. a new spouse joins a household. The person must already be a
+    member of the Secret Santa group."""
+    return ExclusionGroupResponse.build(service.add_exclusion_member(group_id, exclusion_group_id, body.person_id))
+
+
+@groups.delete(
+    "/{group_id}/exclusions/{exclusion_group_id}/members/{person_id}",
+    response_model=ExclusionGroupResponse,
+    summary="Remove a person from an exclusion group",
+    responses=NOT_FOUND | UNPROCESSABLE,
+)
+def remove_exclusion_member(
+    group_id: UUID, exclusion_group_id: UUID, person_id: UUID, service: Service
+) -> ExclusionGroupResponse:
+    """At least 2 members must remain (an exclusion group of one is
+    meaningless). Returns the updated exclusion group."""
+    return ExclusionGroupResponse.build(service.remove_exclusion_member(group_id, exclusion_group_id, person_id))
+
+
+@groups.post(
     "/{group_id}/assignments",
     response_model=AssignmentsResponse,
     summary="Run the draw for a year",
@@ -102,9 +171,11 @@ def remove_member(group_id: UUID, person_id: UUID, service: Service) -> None:
 )
 def draw(group_id: UUID, service: Service, body: DrawBody | None = None) -> AssignmentsResponse:
     """Draw a Secret Santa for every active member (each gives once and
-    receives once, never to themselves). Re-running replaces the year's
-    previous draw atomically; if the constraints make a draw impossible the
-    previous draw is kept and 422 explains what blocked it."""
+    receives once, never to themselves). Nobody draws someone they were Santa
+    for in the previous 2 years, nor anyone from their own exclusion group.
+    Re-running replaces the year's previous draw atomically; if the
+    constraints make a draw impossible the previous draw is kept and 422
+    explains what blocked it."""
     year = body.year if body is not None else None
     return AssignmentsResponse.build(service.draw(group_id, year))
 

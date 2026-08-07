@@ -87,6 +87,28 @@ class PersonRow(TimestampMixin, Base):
     group: Mapped[SantaGroupRow] = relationship(back_populates="members")
 
 
+class ExclusionGroupRow(TimestampMixin, Base):
+    __tablename__ = "exclusion_groups"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    group_id: Mapped[UUID] = mapped_column(ForeignKey("santa_groups.id"), index=True)
+    name: Mapped[str]
+
+    members: Mapped[list["ExclusionMemberRow"]] = relationship(back_populates="exclusion_group")
+
+
+class ExclusionMemberRow(TimestampMixin, Base):
+    __tablename__ = "exclusion_members"
+    # A person appears at most once per exclusion group.
+    __table_args__ = (UniqueConstraint("exclusion_group_id", "person_id"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    exclusion_group_id: Mapped[UUID] = mapped_column(ForeignKey("exclusion_groups.id"), index=True)
+    person_id: Mapped[UUID] = mapped_column(ForeignKey("persons.id"))
+
+    exclusion_group: Mapped[ExclusionGroupRow] = relationship(back_populates="members")
+
+
 class AssignmentRow(TimestampMixin, Base):
     __tablename__ = "assignments"
     # A giver draws exactly one name per group per year; this constraint is

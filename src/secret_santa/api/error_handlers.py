@@ -25,10 +25,13 @@ ERROR_STATUS: dict[type[SecretSantaError], int] = {
     db_errors.GroupNotFound: 404,
     db_errors.PersonNotFound: 404,
     db_errors.AssignmentsNotFound: 404,
+    db_errors.ExclusionGroupNotFound: 404,
     # Conflicts with current state.
     db_errors.MemberAlreadyActive: 409,
+    db_errors.PersonAlreadyInExclusionGroup: 409,
     # Requests that can never succeed as stated.
     db_errors.DuplicateMemberName: 422,
+    db_errors.InvalidExclusionGroup: 422,
     db_errors.GroupSizeLimitExceeded: 422,
     assigner_errors.InfeasibleAssignment: 422,
 }

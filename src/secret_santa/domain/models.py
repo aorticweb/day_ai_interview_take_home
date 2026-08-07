@@ -48,6 +48,19 @@ class SantaGroup:
 
 
 @dataclass(frozen=True, slots=True)
+class ExclusionGroup:
+    """People who must not draw each other (symmetric) — an immediate family.
+
+    Members may be listed in several exclusion groups (e.g. spouse's family
+    and own parents); constraints union at draw time.
+    """
+
+    id: UUID
+    name: str
+    member_ids: frozenset[PersonId] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
 class Assignment:
     """One edge of a draw: ``giver_id`` gets a gift for ``receiver_id`` in ``year``."""
 

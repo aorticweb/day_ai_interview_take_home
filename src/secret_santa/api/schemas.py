@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from secret_santa.domain.models import Assignment, SantaGroup, Year
+from secret_santa.domain.models import Assignment, ExclusionGroup, SantaGroup, Year
 
 # --- request bodies -----------------------------------------------------------
 
@@ -39,6 +39,17 @@ class DrawBody(BaseModel):
     )
 
 
+class AddExclusionMemberBody(BaseModel):
+    person_id: UUID = Field(description="Id of a group member to add to the exclusion group")
+
+
+class CreateExclusionGroupBody(BaseModel):
+    name: str = Field(min_length=1, description="Family name, for display", examples=["The Smiths"])
+    person_ids: list[UUID] = Field(
+        description="Group members who must never draw each other (both directions); at least 2 distinct ids.",
+    )
+
+
 # --- responses ----------------------------------------------------------------
 
 
@@ -50,19 +61,31 @@ class PersonResponse(BaseModel):
     active: bool = Field(description="False for removed members (kept for history, excluded from new draws)")
 
 
+class ExclusionGroupResponse(BaseModel):
+    id: UUID
+    name: str
+    person_ids: list[UUID]
+
+    @classmethod
+    def build(cls, exclusion: ExclusionGroup) -> "ExclusionGroupResponse":
+        return cls(id=exclusion.id, name=exclusion.name, person_ids=sorted(exclusion.member_ids, key=str))
+
+
 class GroupResponse(BaseModel):
     id: UUID
     name: str
     members: list[PersonResponse] = Field(description="All members, including removed (inactive) ones")
     assignment_years: list[Year] = Field(description="Years in which a draw was performed, ascending")
+    exclusion_group_count: int = Field(description="Number of exclusion groups; list them via /exclusions")
 
     @classmethod
-    def build(cls, group: SantaGroup, assignment_years: list[Year]) -> "GroupResponse":
+    def build(cls, group: SantaGroup, assignment_years: list[Year], exclusion_group_count: int) -> "GroupResponse":
         return cls(
             id=group.id,
             name=group.name,
             members=[PersonResponse.model_validate(member) for member in group.members],
             assignment_years=assignment_years,
+            exclusion_group_count=exclusion_group_count,
         )
 
 

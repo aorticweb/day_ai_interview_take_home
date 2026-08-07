@@ -122,3 +122,46 @@ def test_draw_ignores_history_older_than_the_lookback(
 
     _, forbidden = assigner.calls[-1]
     assert forbidden == {}
+
+
+# --- part 3: exclusion groups --------------------------------------------------
+
+
+def test_draw_forbids_exclusion_pairs_in_both_directions(
+    service: SecretSantaService, assigner: RecordingAssigner, group
+) -> None:
+    alice, bob, carol = group.members
+    service.create_exclusion_group(group.id, "smiths", [alice.id, bob.id])
+
+    service.draw(group.id)
+
+    _, forbidden = assigner.calls[-1]
+    assert forbidden[alice.id] == {bob.id}
+    assert forbidden[bob.id] == {alice.id}
+    assert carol.id not in forbidden
+
+
+def test_draw_combines_history_and_exclusion_constraints(
+    service: SecretSantaService, assigner: RecordingAssigner, group
+) -> None:
+    alice, bob, carol = group.members
+    year_2025 = as_pairs(service.draw(group.id, year=2025))
+    service.create_exclusion_group(group.id, "smiths", [alice.id, carol.id])
+
+    service.draw(group.id, year=2026)
+
+    _, forbidden = assigner.calls[-1]
+    assert forbidden[alice.id] >= {year_2025[alice.id], carol.id}  # union of both rules
+    assert forbidden[carol.id] >= {year_2025[carol.id], alice.id}
+
+
+def test_overlapping_exclusion_groups_union(service: SecretSantaService, assigner: RecordingAssigner, group) -> None:
+    """Bob belongs to two families (spouse's and his own): both apply."""
+    alice, bob, carol = group.members
+    service.create_exclusion_group(group.id, "smiths", [alice.id, bob.id])
+    service.create_exclusion_group(group.id, "does", [bob.id, carol.id])
+
+    service.draw(group.id)
+
+    _, forbidden = assigner.calls[-1]
+    assert forbidden[bob.id] == {alice.id, carol.id}
