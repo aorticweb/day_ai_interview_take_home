@@ -1,16 +1,19 @@
 # Run `make help` (or just `make`) for a summary.
 
-SRC_DIRS := scripts
+SRC_DIRS := src tests migrations scripts
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install format lint clean
+.PHONY: help install test format lint migrate migration clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 install: ## Bootstrap the environment (uv, Python 3.12, .venv, dependencies)
 	bash scripts/install.sh
+
+test: ## Run the test suite
+	uv run pytest
 
 format: ## Format code with black + isort
 	uv run black $(SRC_DIRS)
@@ -20,6 +23,13 @@ lint: ## Lint: flake8 + black/isort in check-only mode
 	uv run flake8 $(SRC_DIRS)
 	uv run black --check $(SRC_DIRS)
 	uv run isort --check-only $(SRC_DIRS)
+
+migrate: ## Apply all pending DB migrations (alembic upgrade head)
+	uv run alembic upgrade head
+
+migration: ## Autogenerate a new migration: make migration m="add foo table"
+	@test -n "$(m)" || (echo 'usage: make migration m="describe the change"' && exit 1)
+	uv run alembic revision --autogenerate -m "$(m)"
 
 clean: ## Remove caches, local databases, and the virtualenv
 	rm -rf .pytest_cache .venv
