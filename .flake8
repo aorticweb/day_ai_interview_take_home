@@ -1,0 +1,13 @@
+# flake8 cannot read pyproject.toml, so its configuration lives here.
+[flake8]
+max-line-length = 121
+# E203 (whitespace before ':') and W503 (line break before binary operator)
+# conflict with black's formatting choices and are the standard exclusions
+# when pairing flake8 with black.
+extend-ignore = E203, W503
+exclude =
+    .venv,
+    .git,
+    __pycache__,
+    build,
+    dist
