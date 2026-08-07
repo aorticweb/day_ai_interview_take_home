@@ -19,6 +19,7 @@ dev = [
     "black>=24",
     "isort>=5.13",
     "flake8>=7",
+    "secret-santa-client",
 ]
 
 [build-system]
@@ -40,5 +41,14 @@ target-version = ["py312"]
 # with black so the two never fight over the same lines.
 profile = "black"
 line_length = 121
+
+[tool.uv.workspace]
+members = [
+    "clients/python",
+]
+
+[tool.uv.sources]
+secret-santa-client = { workspace = true }
+
 
 # flake8 does not read pyproject.toml; its config lives in .flake8

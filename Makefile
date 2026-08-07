@@ -4,7 +4,7 @@ SRC_DIRS := src tests migrations scripts
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install run test format lint check migrate migration openapi clean
+.PHONY: help install run test format lint check migrate migration openapi client scenario clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -31,6 +31,13 @@ check: lint test ## Lint then run tests (what CI would run)
 
 openapi: ## Regenerate openapi.yaml from the app
 	uv run python scripts/export_openapi.py
+
+client: openapi ## Regenerate the Python API client from the OpenAPI spec
+	uvx openapi-python-client generate --path openapi.yaml --output-path clients/python --overwrite --meta uv
+	uv sync
+
+scenario: ## Run the live-server scenario script (needs `make run` in another terminal)
+	uv run python scripts/scenario.py
 
 migrate: ## Apply all pending DB migrations (alembic upgrade head)
 	uv run alembic upgrade head
